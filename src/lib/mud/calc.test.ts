@@ -19,8 +19,8 @@ describe("calcWeight — инженерные инварианты", () => {
     });
 
     const addKg = metricValue(result, "Добавить", "кг");
-    const addVol = metricValue(result, "Объем добавки", "м³");
-    const finalVol = metricValue(result, "Итоговый объем", "м³");
+    const addVol = metricValue(result, "Объём добавки", "м³");
+    const finalVol = metricValue(result, "Итоговый объём", "м³");
 
     expect(addKg).toBeGreaterThan(0);
     expect(addVol).toBeGreaterThan(0);

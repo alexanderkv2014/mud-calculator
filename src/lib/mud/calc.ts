@@ -1,4 +1,4 @@
-import { CalcError, fmt, parseRatio, type CalcResult, type Metric } from "./format";
+import { CalcError, fmt, type CalcResult, type Metric } from "./format";
 
 export const MATERIALS: Record<string, number> = {
   "Барит - 4.20 г/см³": 4200,
@@ -46,124 +46,6 @@ export const CURRENT_CONC_IDS: { key: string; label: string; material: string }[
 const m = (name: string, value: string, unit?: string): Metric =>
   unit === undefined ? { name, value } : { name, value, unit };
 
-/* ---------- 1. Желаемое ВНО / корректировка РУО ---------- */
-
-export function calcOwr(i: {
-  V: number;
-  rhoFact: number;
-  water: number;
-  oil: number;
-  oilSg: number;
-  rhoTarget: number;
-  target: string;
-}): CalcResult {
-  const { V, rhoFact, water, oil, oilSg, rhoTarget } = i;
-  if (V <= 0) throw new CalcError("Объем должен быть больше 0");
-  if (rhoFact <= 0 || rhoTarget <= 0 || oilSg <= 0)
-    throw new CalcError("Плотности должны быть больше 0");
-  if (water < 0 || oil < 0 || water + oil <= 0 || water + oil > 100)
-    throw new CalcError("Проверь масло/воду по реторте");
-  const [targetOil, targetWater] = parseRatio(i.target);
-  if (targetOil <= 0 || targetOil >= 1)
-    throw new CalcError("ВНО должно быть реальным, например 70/30");
-
-  const Vw = (V * water) / 100;
-  const Vo = (V * oil) / 100;
-  const oilNeeded = (targetOil / (1 - targetOil)) * Vw;
-  const waterNeeded = ((1 - targetOil) / targetOil) * Vo;
-  const oilAdd = Math.max(0, oilNeeded - Vo);
-  const waterAdd = Math.max(0, waterNeeded - Vw);
-  const baseAfter = V + oilAdd + waterAdd;
-  const massAfter = 1000 * rhoFact * V + 1000 * oilSg * oilAdd + 1000 * waterAdd;
-  const numerator = 1000 * rhoTarget * baseAfter - massAfter;
-  let barite = 0;
-  let chalk = 0;
-  if (numerator > 0) {
-    barite = numerator / (1 - (1000 * rhoTarget) / 4200);
-    chalk = numerator / (1 - (1000 * rhoTarget) / 2700);
-  }
-  const factOil = (oil / (oil + water)) * 100;
-  const factWater = (water / (oil + water)) * 100;
-
-  const warnings: string[] = [];
-  if (numerator <= 0)
-    warnings.push(
-      "После жидкой корректировки плотность уже не ниже целевой — утяжелитель не нужен.",
-    );
-  if (1000 * rhoTarget >= 2700)
-    warnings.push("Целевая плотность близка к плотности мела — утяжеление мелом нереалистично.");
-
-  return {
-    metrics: [
-      m("Факт. ВНО", `${fmt(factOil, 1)}/${fmt(factWater, 1)}`),
-      m("Масло добавить", fmt(oilAdd, 3), "м³"),
-      m("Водная фаза добавить", fmt(waterAdd, 3), "м³"),
-      m("Барит", fmt(barite, 1), "кг"),
-      m("Мел", fmt(chalk, 1), "кг"),
-    ],
-    warnings,
-    report: `ПОДРОБНЫЙ РАСЧЕТ: ЖЕЛАЕМОЕ ВНО / КОРРЕКТИРОВКА РУО
-
-Блок решает две задачи:
-1) сколько добавить масла или водной фазы для выхода на целевое ВНО;
-2) сколько утяжелителя нужно после жидкой корректировки для выхода на целевую плотность.
-
-Входные данные:
-- Объем раствора V = ${fmt(V, 3)} м³
-- Плотность текущая ρфакт = ${fmt(rhoFact, 3)} г/см³
-- Плотность желаемая ρцель = ${fmt(rhoTarget, 3)} г/см³
-- Плотность масла ρмасла = ${fmt(oilSg, 3)} г/см³
-- Масло по реторте = ${fmt(oil, 3)} %
-- Вода по реторте = ${fmt(water, 3)} %
-- Желаемое ВНО = ${i.target}
-
-ШАГ 1. Фактическое ВНО
-Сумма жидких фаз = ${fmt(oil, 3)} + ${fmt(water, 3)} = ${fmt(oil + water, 3)} %
-Факт масло = ${fmt(oil, 3)} / ${fmt(oil + water, 3)} × 100 = ${fmt(factOil, 3)} %
-Факт вода = ${fmt(water, 3)} / ${fmt(oil + water, 3)} × 100 = ${fmt(factWater, 3)} %
-Факт ВНО = ${fmt(factOil, 1)}/${fmt(factWater, 1)}
-
-ШАГ 2. Перевод реторты в объемы фаз
-Vмасла = V × Масло / 100 = ${fmt(Vo, 6)} м³
-Vводы  = V × Вода / 100 = ${fmt(Vw, 6)} м³
-
-ШАГ 3. Целевое отношение фаз
-Целевая доля масла = ${fmt(targetOil, 6)}
-Целевая доля воды  = ${fmt(targetWater, 6)}
-Нужно масла при текущей воде = ${fmt(oilNeeded, 6)} м³
-Нужно воды при текущем масле = ${fmt(waterNeeded, 6)} м³
-Масло добавить = max(0; ${fmt(oilNeeded, 6)} - ${fmt(Vo, 6)}) = ${fmt(oilAdd, 6)} м³
-Вода добавить  = max(0; ${fmt(waterNeeded, 6)} - ${fmt(Vw, 6)}) = ${fmt(waterAdd, 6)} м³
-
-ШАГ 4. Объем после жидкой корректировки
-Vпосле = ${fmt(V, 3)} + ${fmt(oilAdd, 6)} + ${fmt(waterAdd, 6)} = ${fmt(baseAfter, 6)} м³
-
-ШАГ 5. Масса после жидкой корректировки
-Масса исходного раствора = 1000 × ${fmt(rhoFact, 3)} × ${fmt(V, 3)} = ${fmt(1000 * rhoFact * V, 3)} кг
-Масса добавленного масла = 1000 × ${fmt(oilSg, 3)} × ${fmt(oilAdd, 6)} = ${fmt(1000 * oilSg * oilAdd, 3)} кг
-Масса добавленной воды   = 1000 × ${fmt(waterAdd, 6)} = ${fmt(1000 * waterAdd, 3)} кг
-Масса после = ${fmt(massAfter, 3)} кг
-
-ШАГ 6. Недостающая масса
-Требуемая масса = 1000 × ρцель × Vпосле = ${fmt(1000 * rhoTarget * baseAfter, 3)} кг
-Дефицит массы = ${fmt(numerator, 3)} кг (до объемной поправки)
-
-ШАГ 7-8. Утяжелитель с учетом собственного объема
-m = (1000 × ρцель × Vпосле - Mпосле) / (1 - 1000 × ρцель / ρреагента)
-Барит (4200 кг/м³) = ${fmt(barite, 3)} кг, объем ${fmt(barite / 4200, 6)} м³
-Мел   (2700 кг/м³) = ${fmt(chalk, 3)} кг, объем ${fmt(chalk / 2700, 6)} м³
-
-ИТОГ:
-- Факт ВНО: ${fmt(factOil, 1)}/${fmt(factWater, 1)}
-- Масло добавить: ${fmt(oilAdd, 3)} м³
-- Водная фаза добавить: ${fmt(waterAdd, 3)} м³
-- Барит: ${fmt(barite, 1)} кг
-- Мел: ${fmt(chalk, 1)} кг
-
-Важно: барит ИЛИ мел. Складывать эти значения нельзя.`,
-  };
-}
-
 /* ---------- 2. Утяжеление ---------- */
 
 export function calcWeight(i: {
@@ -174,7 +56,7 @@ export function calcWeight(i: {
   current: number;
 }): CalcResult {
   const { V, rhoFact, rhoTarget, material, current } = i;
-  if (V <= 0) throw new CalcError("Объем должен быть больше 0");
+  if (V <= 0) throw new CalcError("Объём должен быть больше 0");
   if (rhoTarget <= rhoFact) throw new CalcError("Это не утяжеление");
   const rhoMat = MATERIALS[material];
   if (!rhoMat) throw new CalcError("Выбери реагент");
@@ -215,8 +97,8 @@ export function calcWeight(i: {
     metrics: [
       m("Добавить", fmt(addKg, 1), "кг"),
       m("Добавить", fmt(addKgM3, 1), "кг/м³"),
-      m("Объем добавки", fmt(addVol, 3), "м³"),
-      m("Итоговый объем", fmt(finalVol, 3), "м³"),
+      m("Объём добавки", fmt(addVol, 3), "м³"),
+      m("Итоговый объём", fmt(finalVol, 3), "м³"),
       m("Конц. после", fmt(finalConc, 1), "кг/м³"),
       m(
         "Запас подъема",
@@ -228,7 +110,7 @@ export function calcWeight(i: {
     report: `ПОДРОБНЫЙ РАСЧЕТ: УТЯЖЕЛЕНИЕ
 
 Входные данные:
-- Объем V = ${fmt(V, 3)} м³
+- Объём V = ${fmt(V, 3)} м³
 - Текущая плотность ρфакт = ${fmt(rhoFact, 3)} г/см³
 - Целевая плотность ρцель = ${fmt(rhoTarget, 3)} г/см³
 - Реагент = ${material} (ρ = ${rhoMat} кг/м³)
@@ -242,14 +124,14 @@ Mисх = 1000 × V × ρфакт = ${fmt(1000 * V * rhoFact, 3)} кг
 
 ШАГ 3. Простой (неверный) недобор массы
 1000 × V × Δρ = ${fmt(1000 * V * requestedDelta, 3)} кг
-Так считать нельзя: утяжелитель сам занимает объем.
+Так считать нельзя: утяжелитель сам занимает объём.
 
-ШАГ 4. Формула с объемной поправкой
+ШАГ 4. Формула с объёмной поправкой
 m = 1000 × V × (ρцель - ρфакт) / (1 - 1000 × ρцель / ρреагента)
 m = 1000 × ${fmt(V, 3)} × ${fmt(requestedDelta, 6)} / (1 - 1000 × ${fmt(rhoTarget, 3)} / ${rhoMat})
 m = ${fmt(addKg, 6)} кг
 
-ШАГ 5. Объем добавки и итоговый объем
+ШАГ 5. Объём добавки и итоговый объём
 Vдобавки = ${fmt(addKg, 6)} / ${rhoMat} = ${fmt(addVol, 6)} м³
 Vитог = ${fmt(V, 3)} + ${fmt(addVol, 6)} = ${fmt(finalVol, 6)} м³
 
@@ -273,75 +155,8 @@ ${
 ИТОГ:
 - Добавить всего: ${fmt(addKg, 1)} кг
 - Добавить на 1 м³: ${fmt(addKgM3, 1)} кг/м³
-- Итоговый объем: ${fmt(finalVol, 3)} м³
+- Итоговый объём: ${fmt(finalVol, 3)} м³
 - Концентрация после: ${fmt(finalConc, 1)} кг/м³`,
-  };
-}
-
-/* ---------- 3. Смешивание ---------- */
-
-export function calcMix(i: {
-  v1: number;
-  rho1: number;
-  owr1: string;
-  v2: number;
-  rho2: number;
-  owr2: string;
-}): CalcResult {
-  const { v1, rho1, v2, rho2 } = i;
-  if (v1 < 0 || v2 < 0 || v1 + v2 <= 0) throw new CalcError("Проверь объемы");
-  if (rho1 <= 0 || rho2 <= 0) throw new CalcError("Плотности должны быть больше 0");
-  const [ok1, wk1] = parseRatio(i.owr1);
-  const [ok2, wk2] = parseRatio(i.owr2);
-  const finalVol = v1 + v2;
-  const finalRho = (rho1 * v1 + rho2 * v2) / finalVol;
-  const oil1 = v1 * ok1;
-  const water1 = v1 * wk1;
-  const oil2 = v2 * ok2;
-  const water2 = v2 * wk2;
-  const oilT = oil1 + oil2;
-  const waterT = water1 + water2;
-  const oilRatio = (oilT / (oilT + waterT)) * 100;
-  const waterRatio = (waterT / (oilT + waterT)) * 100;
-
-  return {
-    metrics: [
-      m("Итоговый объем", fmt(finalVol, 3), "м³"),
-      m("Итоговая плотность", fmt(finalRho, 3), "г/см³"),
-      m("Итоговое ВНО", `${fmt(oilRatio, 1)}/${fmt(waterRatio, 1)}`),
-    ],
-    warnings: [],
-    report: `ПОДРОБНЫЙ РАСЧЕТ: СМЕШИВАНИЕ РАСТВОРОВ
-
-Раствор 1: V1 = ${fmt(v1, 3)} м³, ρ1 = ${fmt(rho1, 3)} г/см³, ВНО1 = ${i.owr1}
-Раствор 2: V2 = ${fmt(v2, 3)} м³, ρ2 = ${fmt(rho2, 3)} г/см³, ВНО2 = ${i.owr2}
-
-ШАГ 1. Итоговый объем
-Vитог = ${fmt(v1, 3)} + ${fmt(v2, 3)} = ${fmt(finalVol, 6)} м³
-
-ШАГ 2. Массы
-M1 = 1000 × ${fmt(rho1, 3)} × ${fmt(v1, 3)} = ${fmt(1000 * rho1 * v1, 3)} кг
-M2 = 1000 × ${fmt(rho2, 3)} × ${fmt(v2, 3)} = ${fmt(1000 * rho2 * v2, 3)} кг
-Mитог = ${fmt(1000 * rho1 * v1 + 1000 * rho2 * v2, 3)} кг
-
-ШАГ 3. Итоговая плотность
-ρитог = Mитог / Vитог / 1000 = ${fmt(finalRho, 6)} г/см³
-
-ШАГ 4. Фазы раствора 1
-Масло 1 = ${fmt(v1, 3)} × ${fmt(ok1, 6)} = ${fmt(oil1, 6)} м³
-Вода 1  = ${fmt(v1, 3)} × ${fmt(wk1, 6)} = ${fmt(water1, 6)} м³
-
-ШАГ 5. Фазы раствора 2
-Масло 2 = ${fmt(v2, 3)} × ${fmt(ok2, 6)} = ${fmt(oil2, 6)} м³
-Вода 2  = ${fmt(v2, 3)} × ${fmt(wk2, 6)} = ${fmt(water2, 6)} м³
-
-ШАГ 6. Итоговое ВНО
-Масло всего = ${fmt(oilT, 6)} м³, вода всего = ${fmt(waterT, 6)} м³
-Oil ratio = ${fmt(oilRatio, 6)} %
-Water ratio = ${fmt(waterRatio, 6)} %
-ВНО итог = ${fmt(oilRatio, 1)}/${fmt(waterRatio, 1)}
-
-Примечание: смешивание считается по правилу аддитивности объемов и масс, без учета усадки.`,
   };
 }
 
@@ -361,6 +176,10 @@ export function brineSgFromPct(salt: BrineSalt, pct: number): number {
   return 0.99707 + 0.005 * pct + 0.0000355 * pct ** 2;
 }
 
+const RHO_LGS = 2.6;
+const RHO_HGS = 4.2;
+const RHO_CACO3 = 2.7;
+
 export function calcRuo(i: {
   mw: number;
   oil: number;
@@ -368,84 +187,92 @@ export function calcRuo(i: {
   water: number;
   cl: number;
   salt: BrineSalt;
+  caco3?: number;
 }): CalcResult {
-  const { mw, oil, oilSg, water, cl, salt } = i;
-  if (mw <= 0 || oilSg <= 0 || water <= 0 || oil < 0 || oil + water >= 100 || cl < 0)
-    throw new CalcError("Проверь входные данные");
+  const { mw, oil, oilSg, water, cl, salt, caco3 = 0 } = i;
+  if (mw <= 0 || oilSg <= 0 || water <= 0 || oil < 0 || oil + water >= 100 || cl < 0 || caco3 < 0)
+    throw new CalcError("Проверьте входные данные");
   const meta = SALT_META[salt];
+
   const saltMgL = meta.clFactor * cl;
   const saltPct = (100 * saltMgL) / (saltMgL + 10000 * water);
   const wps = saltPct * 10000;
   const brineSg = brineSgFromPct(salt, saltPct);
   const brinePct = water / (brineSg * (1 - wps * 0.000001));
   const insoluble = 100 - oil - brinePct;
-  if (insoluble <= 0) throw new CalcError("Нерастворимые твердые <= 0. Проверь реторту и хлориды.");
-  const asg = (mw * 100 - oil * oilSg - brinePct * brineSg) / insoluble;
-  let lgs = ((4.2 - asg) / (4.2 - 2.6)) * insoluble;
-  let hgs = insoluble - lgs;
+
+  const vCaco3 = (caco3 / (RHO_CACO3 * 1000)) * 100;
+  const solids = insoluble - vCaco3;
+  if (solids <= 0)
+    throw new CalcError("Твёрдая фаза без CaCO₃ ≤ 0. Проверьте реторту, хлориды и CaCO₃.");
+  const solidsMass = mw * 100 - oil * oilSg - brinePct * brineSg - vCaco3 * RHO_CACO3;
+  const asg = solidsMass / solids;
+  const lgsRaw = ((RHO_HGS - asg) / (RHO_HGS - RHO_LGS)) * solids;
+  const hgsRaw = solids - lgsRaw;
+
   const warnings: string[] = [];
-  if (lgs < 0 || hgs < 0) warnings.push("ASG вне диапазона 2.6-4.2, LGS/HGS ограничены нулем.");
-  lgs = Math.max(0, lgs);
-  hgs = Math.max(0, hgs);
+  if (lgsRaw < 0 || hgsRaw < 0)
+    warnings.push("ASG вне диапазона 2.6–4.2, LGS/HGS ограничены нулём.");
+  const lgs = Math.max(0, lgsRaw);
+  const hgs = Math.max(0, hgsRaw);
+
+  // Обратный расчёт: из результата восстанавливаем исходный раствор
+  const back = {
+    vol: oil + brinePct + vCaco3 + lgs + hgs,
+    mw:
+      (oil * oilSg + brinePct * brineSg + vCaco3 * RHO_CACO3 + lgs * RHO_LGS + hgs * RHO_HGS) / 100,
+    water: brinePct * brineSg * (1 - wps * 0.000001),
+    cl: (wps * 0.000001 * brinePct * brineSg * 10000) / meta.clFactor,
+    caco3: vCaco3 * RHO_CACO3 * 10,
+  };
+  const tol = 1e-6;
+  const converged =
+    Math.abs(back.vol - 100) < tol &&
+    Math.abs(back.mw - mw) < tol &&
+    Math.abs(back.water - water) < tol &&
+    Math.abs(back.cl - cl) < tol * Math.max(1, cl) &&
+    Math.abs(back.caco3 - caco3) < tol * Math.max(1, caco3);
+  if (!converged)
+    warnings.push("Обратный расчёт не сошёлся: введённые данные не дают согласованного состава.");
+
   const owrOil = (oil / (oil + water)) * 100;
-  const owrWater = (water / (oil + water)) * 100;
 
   return {
     metrics: [
-      m("OWR", `${fmt(owrOil, 1)}/${fmt(owrWater, 1)}`),
+      m("ВНО", `${fmt(owrOil, 1)}/${fmt(100 - owrOil, 1)}`),
       m("WPS", fmt(wps, 1), "ppm"),
-      m("Brine SG", fmt(brineSg, 3)),
+      m("Плотность рассола", fmt(brineSg, 3), "г/см³"),
       m("Рассол", fmt(brinePct, 2), "%"),
-      m("Insoluble solids", fmt(insoluble, 2), "%"),
-      m("ASG", fmt(asg, 3)),
+      m("Нерастворимые твёрдые", fmt(insoluble, 2), "%"),
+      m("CaCO₃", fmt(vCaco3, 2), "%"),
+      m("ASG (без CaCO₃)", fmt(asg, 3)),
       m("LGS", fmt(lgs, 2), "%"),
       m("HGS", fmt(hgs, 2), "%"),
       m("LGS", fmt(lgs * 26, 1), "кг/м³"),
       m("HGS", fmt(hgs * 42, 1), "кг/м³"),
+      m("Обратный расчёт", converged ? "сошёлся" : "НЕ сошёлся"),
     ],
     warnings,
-    report: `ПОДРОБНЫЙ РАСЧЕТ: LGS/HGS РУО
+    report: `РАСЧЁТ: LGS/HGS РУО (API RP 13B-2, CaCO₃ отдельно)
 
-Входные данные:
-- Плотность раствора MW = ${fmt(mw, 3)} г/см³
-- Масло по реторте = ${fmt(oil, 3)} %
-- Вода по реторте = ${fmt(water, 3)} %
-- Плотность масла = ${fmt(oilSg, 3)} г/см³
-- Хлориды = ${fmt(cl, 3)} мг/л
-- Соль рассола = ${meta.label}
+Входные данные: MW = ${fmt(mw, 3)} г/см³, масло ${fmt(oil, 2)} %, вода ${fmt(water, 2)} %, ρ масла ${fmt(oilSg, 3)} г/см³,
+Cl⁻ = ${fmt(cl, 1)} мг/л (${meta.label}), CaCO₃ = ${fmt(caco3, 1)} кг/м³
 
-ШАГ 1. OWR
-OWR oil = ${fmt(oil, 3)} / ${fmt(oil + water, 3)} × 100 = ${fmt(owrOil, 6)} %
-OWR water = ${fmt(water, 3)} / ${fmt(oil + water, 3)} × 100 = ${fmt(owrWater, 6)} %
+1. Соль: ${fmt(saltMgL, 1)} мг/л → ${fmt(saltPct, 4)} % масс. в водной фазе, WPS = ${fmt(wps, 1)} ppm
+2. Рассол: ρ = ${fmt(brineSg, 4)} г/см³, скорректированный объём = ${fmt(brinePct, 4)} %
+3. Нерастворимые твёрдые = 100 − ${fmt(oil, 2)} − ${fmt(brinePct, 4)} = ${fmt(insoluble, 4)} %
+4. CaCO₃ = ${fmt(caco3, 1)} / ${RHO_CACO3 * 1000} × 100 = ${fmt(vCaco3, 4)} %; остальные твёрдые = ${fmt(solids, 4)} %
+5. ASG = ${fmt(solidsMass, 4)} г / ${fmt(solids, 4)} см³ = ${fmt(asg, 4)}
+6. LGS = (${RHO_HGS} − ASG) / (${RHO_HGS} − ${RHO_LGS}) × твёрдые = ${fmt(lgs, 4)} % (${fmt(lgs * 26, 1)} кг/м³)
+   HGS = твёрдые − LGS = ${fmt(hgs, 4)} % (${fmt(hgs * 42, 1)} кг/м³)
 
-ШАГ 2. Пересчет хлоридов в соль
-${meta.label} = ${fmt(meta.clFactor, 4)} × Cl⁻ = ${fmt(saltMgL, 3)} мг/л
-
-ШАГ 3. Массовый процент соли в водной фазе
-% = 100 × соль / (соль + 10000 × Water%) = ${fmt(saltPct, 6)} %
-
-ШАГ 4. WPS
-WPS = % × 10000 = ${fmt(wps, 3)} ppm
-
-ШАГ 5. Плотность рассола
-Brine SG (${meta.label}) = ${fmt(brineSg, 6)} г/см³
-
-ШАГ 6. Скорректированный объем рассола
-Corrected brine % = Water / (Brine SG × (1 - WPS × 10⁻⁶)) = ${fmt(brinePct, 6)} %
-
-ШАГ 7. Нерастворимые твердые
-Insoluble = 100 - Oil - Corrected brine = ${fmt(insoluble, 6)} %
-
-ШАГ 8. Средняя плотность твердых
-ASG = ((MW × 100) - Oil × OilSG - Brine% × BrineSG) / Insoluble = ${fmt(asg, 6)}
-
-ШАГ 9. Разделение LGS/HGS (2.6 и 4.2 г/см³)
-LGS = ((4.2 - ASG) / (4.2 - 2.6)) × Insoluble = ${fmt(lgs, 6)} %
-HGS = Insoluble - LGS = ${fmt(hgs, 6)} %
-
-ШАГ 10. Перевод в кг/м³
-LGS = ${fmt(lgs, 6)} × 26 = ${fmt(lgs * 26, 3)} кг/м³
-HGS = ${fmt(hgs, 6)} × 42 = ${fmt(hgs * 42, 3)} кг/м³
+ОБРАТНЫЙ РАСЧЁТ
+Сумма фаз: ${fmt(back.vol, 6)} % (норма 100)
+Плотность: ${fmt(back.mw, 6)} г/см³ (ввод ${fmt(mw, 6)})
+Вода: ${fmt(back.water, 6)} % (ввод ${fmt(water, 6)})
+Cl⁻: ${fmt(back.cl, 3)} мг/л (ввод ${fmt(cl, 3)})
+CaCO₃: ${fmt(back.caco3, 6)} кг/м³ (ввод ${fmt(caco3, 6)})
+Результат: ${converged ? "СОШЁЛСЯ" : "НЕ СОШЁЛСЯ"}
 
 Примечание: растворимые соли входят в сухой остаток реторты, но не относятся к LGS/HGS.`,
   };
@@ -466,7 +293,7 @@ export function calcCuttings(i: {
   const { rho, k, cl, ca, caco3, barite, grease, solid } = i;
   const water = 100 - grease - solid;
   if (rho <= 0) throw new CalcError("Плотность должна быть больше 0");
-  if (water < 0 || solid < 0) throw new CalcError("Проверь реторту: смазка + твердая фаза > 100 %");
+  if (water < 0 || solid < 0) throw new CalcError("Проверь реторту: смазка + твёрдая фаза > 100 %");
 
   const vSolid = solid / 100;
   const vBarite = barite / 4200;
@@ -507,12 +334,12 @@ export function calcCuttings(i: {
 - ρ раствора = ${fmt(rho, 3)} г/см³
 - K⁺ = ${fmt(k, 1)} мг/л, Cl⁻ = ${fmt(cl, 1)} мг/л, Ca²⁺ = ${fmt(ca, 1)} мг/л
 - CaCO₃ = ${fmt(caco3, 1)} кг/м³, Барит = ${fmt(barite, 1)} кг/м³
-- Смазка = ${fmt(grease, 2)} %, Твердая фаза = ${fmt(solid, 2)} %
+- Смазка = ${fmt(grease, 2)} %, Твёрдая фаза = ${fmt(solid, 2)} %
 
 ШАГ 1. Вода по реторте
-Water = 100 - Смазка - Твердая фаза = ${fmt(water, 3)} %
+Water = 100 - Смазка - Твёрдая фаза = ${fmt(water, 3)} %
 
-ШАГ 2. Объемные доли известных твердых (на 1 м³)
+ШАГ 2. Объёмные доли известных твёрдых (на 1 м³)
 Vsolid = ${fmt(vSolid, 6)} м³
 Vбарит = ${fmt(barite, 1)} / 4200 = ${fmt(vBarite, 8)} м³
 VCaCO₃ = ${fmt(caco3, 1)} / 2700 = ${fmt(vCaco3, 8)} м³
@@ -532,7 +359,7 @@ Known = Vбарит + VCaCO₃ + VKCl + VCaCl₂ + VNaCl = ${fmt(known, 8)} м³
 Vcuttings = max(0; Vsolid - Known) = ${fmt(vCut, 8)} м³
 Выбуренная порода = ${fmt(cutPct, 4)} %
 
-Примечание: соли учтены как объем сухого вещества, поэтому результат — оценка сверху для нерастворимой породы.`,
+Примечание: соли учтены как объём сухого вещества, поэтому результат — оценка сверху для нерастворимой породы.`,
   };
 }
 
@@ -595,7 +422,7 @@ export function calcPrep(rows: PrepRow[]): CalcResult {
     totalMass += mass;
     const info = COMPONENTS[r.comp];
     if (!info) return;
-    lines.push(`${idx + 1}. ${r.comp}: ${fmt(mass, 2)} кг, объем сухого ${fmt(volDry, 4)} м³`);
+    lines.push(`${idx + 1}. ${r.comp}: ${fmt(mass, 2)} кг, объём сухого ${fmt(volDry, 4)} м³`);
     if (info.kind === "water") {
       waterMass += mass;
       waterVol += volDry;
@@ -681,14 +508,14 @@ export function calcPrep(rows: PrepRow[]): CalcResult {
       ? `${fmt((oilVol / (oilVol + waterVol)) * 100, 1)}/${fmt((waterVol / (oilVol + waterVol)) * 100, 1)}`
       : "0/0";
   if (saltMass > 0 && waterMass <= 0) warnings.push("Есть соль без воды — она не растворится.");
-  if (retortSolids > 20) warnings.push("Твердая фаза выше 20 %.");
+  if (retortSolids > 20) warnings.push("Твёрдая фаза выше 20 %.");
   if (cacl2Mass / Math.max(waterVol, 1e-9) > 300)
     warnings.push("CaCl₂ выше 300 кг/м³ водной фазы.");
 
   return {
     metrics: [
       m("Общая масса", fmt(totalMass, 1), "кг"),
-      m("Общий объем", fmt(totalVol, 3), "м³"),
+      m("Общий объём", fmt(totalVol, 3), "м³"),
       m("Плотность", fmt(density, 3), "г/см³"),
       m("OWR", owr),
       m("Oil retort", fmt(oilPct, 2), "%"),
@@ -717,15 +544,15 @@ ${lines.join("\n") || "нет компонентов"}
 Масса солей = ${fmt(saltMass, 2)} кг
 Масса рассола = ${fmt(brineMass, 2)} кг
 Плотность рассола = ${fmt(brineSg, 4)} г/см³
-Объем рассола = ${fmt(brineVol, 4)} м³
+Объём рассола = ${fmt(brineVol, 4)} м³
 
-3. Объем системы
-Объем масла = ${fmt(oilVol, 4)} м³
-Объем нерастворимых твердых = ${fmt(dryVol, 4)} м³
-Общий объем = ${fmt(totalVol, 4)} м³
+3. Объём системы
+Объём масла = ${fmt(oilVol, 4)} м³
+Объём нерастворимых твёрдых = ${fmt(dryVol, 4)} м³
+Общий объём = ${fmt(totalVol, 4)} м³
 
 4. Плотность
-ρ = масса / объем / 1000 = ${fmt(density, 4)} г/см³
+ρ = масса / объём / 1000 = ${fmt(density, 4)} г/см³
 
 5. Реторта
 Oil = ${fmt(oilPct, 2)} %

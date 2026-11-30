@@ -3,15 +3,14 @@ import {
   MATERIALS,
   CURRENT_CONC_IDS,
   COMPONENTS,
-  calcOwr,
   calcWeight,
-  calcMix,
   calcRuo,
   calcCuttings,
   calcPrep,
   type BrineSalt,
   type PrepRow,
 } from "@/lib/mud/calc";
+import { calcOwr, calcMix } from "@/lib/mud/obm";
 import { CalcError, toNum, type CalcResult } from "@/lib/mud/format";
 import { usePersistentState } from "@/lib/mud/usePersistentState";
 import { Field, SelectField, Metrics, ErrorBox, WarningList, ReportBlock, ModuleShell } from "./ui";
@@ -50,6 +49,7 @@ export function OwrModule() {
     water: "",
     oil: "",
     oilSg: "0.840",
+    waterSg: "1.000",
     rhoTarget: "",
     target: "70/30",
   });
@@ -59,11 +59,12 @@ export function OwrModule() {
     if (!hasInput(s.V, s.rhoFact, s.water, s.oil, s.rhoTarget)) return {};
     return attempt(() =>
       calcOwr({
-        V: toNum(s.V, "Объем"),
+        V: toNum(s.V, "Объём"),
         rhoFact: toNum(s.rhoFact, "Плотность текущая"),
         water: toNum(s.water, "Вода"),
         oil: toNum(s.oil, "Масло"),
         oilSg: toNum(s.oilSg, "Плотность масла"),
+        waterSg: toNum(s.waterSg, "Плотность водной фазы"),
         rhoTarget: toNum(s.rhoTarget, "Плотность желаемая"),
         target: s.target,
       }),
@@ -76,11 +77,12 @@ export function OwrModule() {
       subtitle="Сколько масла или водной фазы добавить и сколько утяжелителя нужно после этого."
       inputs={
         <>
-          <Field label="Объем, м³" value={s.V} onChange={f("V")} />
+          <Field label="Объём, м³" value={s.V} onChange={f("V")} />
           <Field label="Плотность текущая, г/см³" value={s.rhoFact} onChange={f("rhoFact")} />
           <Field label="Вода по реторте, %" value={s.water} onChange={f("water")} />
           <Field label="Масло по реторте, %" value={s.oil} onChange={f("oil")} />
           <Field label="Плотность масла, г/см³" value={s.oilSg} onChange={f("oilSg")} />
+          <Field label="Плотность водной фазы, г/см³" value={s.waterSg} onChange={f("waterSg")} />
           <Field label="Плотность желаемая, г/см³" value={s.rhoTarget} onChange={f("rhoTarget")} />
           <Field
             label="ВНО желаемое"
@@ -119,7 +121,7 @@ export function WeightModule() {
     const currentRaw = entry ? (s[entry.key as keyof typeof s] as string) : "0";
     return attempt(() =>
       calcWeight({
-        V: toNum(s.V, "Объем"),
+        V: toNum(s.V, "Объём"),
         rhoFact: toNum(s.rhoFact, "Плотность текущая"),
         rhoTarget: toNum(s.rhoTarget, "Плотность желаемая"),
         material: s.material,
@@ -134,7 +136,7 @@ export function WeightModule() {
       subtitle="Масса реагента с учётом собственного объёма добавки и запаса по концентрации."
       inputs={
         <>
-          <Field label="Объем, м³" value={s.V} onChange={f("V")} />
+          <Field label="Объём, м³" value={s.V} onChange={f("V")} />
           <Field label="Плотность текущая, г/см³" value={s.rhoFact} onChange={f("rhoFact")} />
           <Field label="Плотность желаемая, г/см³" value={s.rhoTarget} onChange={f("rhoTarget")} />
           <SelectField
@@ -168,6 +170,8 @@ export function MixModule() {
     v2: "",
     rho2: "",
     owr2: "75/25",
+    solids1: "",
+    solids2: "",
   });
   const f = (k: keyof typeof s) => (v: string) => set((p) => ({ ...p, [k]: v }));
 
@@ -175,12 +179,14 @@ export function MixModule() {
     if (!hasInput(s.v1, s.rho1, s.v2, s.rho2)) return {};
     return attempt(() =>
       calcMix({
-        v1: toNum(s.v1, "Объем 1"),
+        v1: toNum(s.v1, "Объём 1"),
         rho1: toNum(s.rho1, "Плотность 1"),
         owr1: s.owr1,
-        v2: toNum(s.v2, "Объем 2"),
+        v2: toNum(s.v2, "Объём 2"),
         rho2: toNum(s.rho2, "Плотность 2"),
         owr2: s.owr2,
+        solids1: toNum(s.solids1, "Твёрдая фаза 1"),
+        solids2: toNum(s.solids2, "Твёрдая фаза 2"),
       }),
     );
   }, [s]);
@@ -191,12 +197,14 @@ export function MixModule() {
       subtitle="Итоговые объём, плотность и ВНО при доливе второго раствора."
       inputs={
         <>
-          <Field label="Объем исходный, м³" value={s.v1} onChange={f("v1")} />
+          <Field label="Объём исходный, м³" value={s.v1} onChange={f("v1")} />
           <Field label="Плотность исходная, г/см³" value={s.rho1} onChange={f("rho1")} />
           <Field label="ВНО исходное" type="text" value={s.owr1} onChange={f("owr1")} />
-          <Field label="Объем добавляемый, м³" value={s.v2} onChange={f("v2")} />
+          <Field label="Объём добавляемый, м³" value={s.v2} onChange={f("v2")} />
           <Field label="Плотность добавляемого, г/см³" value={s.rho2} onChange={f("rho2")} />
           <Field label="ВНО добавляемого" type="text" value={s.owr2} onChange={f("owr2")} />
+          <Field label="Твёрдая фаза исходного, %" value={s.solids1} onChange={f("solids1")} />
+          <Field label="Твёрдая фаза добавляемого, %" value={s.solids2} onChange={f("solids2")} />
         </>
       }
       results={<Results state={state} />}
@@ -219,6 +227,7 @@ export function RuoModule() {
     oilSg: "0.850",
     water: "",
     cl: "",
+    caco3: "0",
     salt: "CaCl2" as BrineSalt,
   });
   const f = (k: keyof typeof s) => (v: string) => set((p) => ({ ...p, [k]: v }));
@@ -233,6 +242,7 @@ export function RuoModule() {
         water: toNum(s.water, "Вода"),
         cl: toNum(s.cl, "Хлориды"),
         salt: s.salt,
+        caco3: toNum(s.caco3, "CaCO3"),
       }),
     );
   }, [s]);
@@ -248,6 +258,7 @@ export function RuoModule() {
           <Field label="Плотность масла, г/см³" value={s.oilSg} onChange={f("oilSg")} />
           <Field label="Вода по реторте, %" value={s.water} onChange={f("water")} />
           <Field label="Хлориды, мг/л" value={s.cl} onChange={f("cl")} />
+          <Field label="CaCO₃, кг/м³" value={s.caco3} onChange={f("caco3")} />
           <SelectField
             label="Соль рассола"
             value={SALT_OPTIONS.find((o) => o.value === s.salt)?.label ?? ""}
@@ -290,7 +301,7 @@ export function CuttingsModule() {
         caco3: toNum(s.caco3, "CaCO3"),
         barite: toNum(s.barite, "Барит"),
         grease: toNum(s.grease, "Смазка"),
-        solid: toNum(s.solid, "Твердая фаза"),
+        solid: toNum(s.solid, "Твёрдая фаза"),
       }),
     );
   }, [s]);
