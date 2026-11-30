@@ -1,7 +1,18 @@
 import { useState, type ReactNode } from "react";
-import { Copy, Check, AlertTriangle, ChevronDown } from "lucide-react";
+import { Copy, Check, AlertTriangle, ChevronDown, CircleCheck } from "lucide-react";
 import type { Metric } from "@/lib/mud/format";
 import { cn } from "@/lib/utils";
+
+/** «Объём, м³» → ["Объём", "м³"]: единицу измерения выносим в поле ввода. */
+function splitUnit(label: string): [string, string | null] {
+  const i = label.lastIndexOf(", ");
+  if (i > 0 && label.length - i - 2 <= 12) return [label.slice(0, i), label.slice(i + 2)];
+  return [label, null];
+}
+
+const labelClass = "text-xs font-medium text-muted-foreground";
+const controlClass =
+  "h-11 w-full rounded-lg border border-border bg-input/40 px-3 text-[15px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/50 hover:border-muted-foreground/40 focus:border-primary focus:bg-input/70 focus:ring-2 focus:ring-primary/20";
 
 export function Field({
   label,
@@ -16,20 +27,26 @@ export function Field({
   type?: "number" | "text";
   placeholder?: string;
 }) {
+  const [name, unit] = splitUnit(label);
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-[11px] font-medium uppercase tracking-[0.09em] text-muted-foreground">
-        {label}
+      <span className={labelClass}>{name}</span>
+      <span className="relative block">
+        <input
+          type={type}
+          inputMode={type === "number" ? "decimal" : "text"}
+          step="any"
+          value={value}
+          placeholder={placeholder ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+          className={cn(controlClass, "font-mono", unit && "pr-16")}
+        />
+        {unit ? (
+          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-muted-foreground">
+            {unit}
+          </span>
+        ) : null}
       </span>
-      <input
-        type={type}
-        inputMode={type === "number" ? "decimal" : "text"}
-        step="any"
-        value={value}
-        placeholder={placeholder ?? ""}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-11 rounded-md border border-border bg-input/40 px-3 font-mono text-[15px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary focus:bg-input/70"
-      />
     </label>
   );
 }
@@ -47,14 +64,8 @@ export function SelectField({
 }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-[11px] font-medium uppercase tracking-[0.09em] text-muted-foreground">
-        {label}
-      </span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-11 rounded-md border border-border bg-input/40 px-3 text-sm text-foreground outline-none focus:border-primary"
-      >
+      <span className={labelClass}>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={controlClass}>
         {options.map((o) => (
           <option key={o} value={o} className="bg-card text-foreground">
             {o}
@@ -66,27 +77,54 @@ export function SelectField({
 }
 
 export function Metrics({ metrics }: { metrics: Metric[] }) {
+  const status = metrics.find((mt) => mt.name === "Обратный расчёт");
+  const rest = metrics.filter((mt) => mt !== status);
+  const ok = status?.value === "сошёлся";
   return (
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-      {metrics.map((mt, idx) => (
+    <div className="space-y-3">
+      {status ? (
         <div
-          key={`${mt.name}-${idx}`}
-          className="flex items-baseline justify-between gap-3 rounded-md border border-border/70 bg-secondary/40 px-3 py-2.5"
+          className={cn(
+            "flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium",
+            ok
+              ? "border-chart-3/40 bg-chart-3/10 text-chart-3"
+              : "border-destructive/50 bg-destructive/10 text-destructive",
+          )}
         >
-          <span className="text-xs uppercase tracking-wide text-muted-foreground">{mt.name}</span>
-          <b className="font-mono text-[15px] font-semibold text-primary">
-            {mt.value}
-            {mt.unit ? <span className="ml-1 text-xs text-muted-foreground">{mt.unit}</span> : null}
-          </b>
+          {ok ? (
+            <CircleCheck className="size-4 shrink-0" aria-hidden />
+          ) : (
+            <AlertTriangle className="size-4 shrink-0" aria-hidden />
+          )}
+          Обратный расчёт {ok ? "сошёлся: состав согласован" : "не сошёлся: проверьте данные"}
         </div>
-      ))}
+      ) : null}
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        {rest.map((mt, idx) => (
+          <div
+            key={`${mt.name}-${mt.unit ?? ""}-${idx}`}
+            className="rounded-lg border border-border/70 bg-secondary/40 px-3.5 py-3"
+          >
+            <p className="text-xs text-muted-foreground">{mt.name}</p>
+            <p className="mt-1 font-mono text-xl font-semibold tracking-tight text-primary">
+              {mt.value}
+              {mt.unit ? (
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">{mt.unit}</span>
+              ) : null}
+            </p>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
 
 export function ErrorBox({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-lg border border-destructive/50 bg-destructive/10 px-3.5 py-3 text-sm text-destructive"
+    >
       <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
       <span>{message}</span>
     </div>
@@ -100,7 +138,7 @@ export function WarningList({ warnings }: { warnings: string[] }) {
       {warnings.map((w) => (
         <li
           key={w}
-          className="flex items-start gap-2 rounded-md border border-chart-4/40 bg-chart-4/10 px-3 py-2 text-sm text-chart-4"
+          className="flex items-start gap-2 rounded-lg border border-chart-4/40 bg-chart-4/10 px-3.5 py-2.5 text-sm text-chart-4"
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>{w}</span>
@@ -121,16 +159,17 @@ export function ReportBlock({ text }: { text: string }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch {
-      /* clipboard недоступен */
+      /* буфер обмена недоступен */
     }
   };
 
   return (
-    <div className="rounded-lg border border-border bg-card/60">
-      <div className="flex items-center justify-between gap-2 px-3 py-2">
+    <div className="rounded-xl border border-border bg-card/60">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
           className="flex items-center gap-2 text-sm font-medium text-foreground transition-colors hover:text-primary"
         >
           <ChevronDown
@@ -153,7 +192,7 @@ export function ReportBlock({ text }: { text: string }) {
         </button>
       </div>
       {open ? (
-        <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap border-t border-border px-3 py-3 font-mono text-[12.5px] leading-relaxed text-muted-foreground">
+        <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap border-t border-border px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-muted-foreground">
           {text}
         </pre>
       ) : null}
@@ -173,13 +212,16 @@ export function ModuleShell({
   results: ReactNode;
 }) {
   return (
-    <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-      <div className="rounded-xl border border-border bg-card/70 p-4 sm:p-5">
-        <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">{inputs}</div>
+    <section className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="rounded-2xl border border-border bg-card/70 p-5 shadow-lg shadow-black/10 sm:p-6">
+        <div className="flex items-center gap-2.5">
+          <span className="h-5 w-1 rounded-full bg-primary" aria-hidden />
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">{title}</h2>
+        </div>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{subtitle}</p>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">{inputs}</div>
       </div>
-      <div className="space-y-3">{results}</div>
+      <div className="space-y-3 lg:sticky lg:top-16">{results}</div>
     </section>
   );
 }

@@ -75,20 +75,24 @@ export function calcWeight(i: {
   let availableDelta: number | null = null;
   let availableConc: number | null = null;
   const warnings: string[] = [];
+  if (material.includes("хлор"))
+    warnings.push(
+      "Соль растворяется в воде, а расчёт принимает её сухой объём: результат приближённый. Для точного подбора рассола используйте «Приготовление».",
+    );
   if (maxDelta !== null && maxConc !== null) {
     const usedPart = Math.max(0, Math.min(1, current / maxConc));
     availableDelta = maxDelta * (1 - usedPart);
     availableConc = Math.max(0, maxConc - current);
     if (requestedDelta > availableDelta + 1e-9)
       warnings.push(
-        `Рекомендуемый предел подъема этим реагентом ≈ +${fmt(availableDelta, 2)} г/см³, запрошено +${fmt(requestedDelta, 2)}. Расчет показан, но практически это за пределом.`,
+        `Рекомендуемый предел подъёма этим реагентом ≈ +${fmt(availableDelta, 2)} г/см³, запрошено +${fmt(requestedDelta, 2)}. Расчёт показан, но практически это за пределом.`,
       );
     if (addKgM3 > availableConc + 1e-9)
       warnings.push(
         `Требуется ${fmt(addKgM3, 1)} кг/м³, рекомендуемый запас ${fmt(availableConc, 1)} кг/м³.`,
       );
   } else {
-    warnings.push("Жесткого лимита нет. Контролируй реологию, HGS, седиментацию и ЭЦП.");
+    warnings.push("Жёсткого лимита нет. Контролируйте реологию, HGS, седиментацию и ЭЦП.");
   }
 
   const checkRho = (1000 * V * rhoFact + addKg) / finalVol / 1000;
@@ -101,13 +105,13 @@ export function calcWeight(i: {
       m("Итоговый объём", fmt(finalVol, 3), "м³"),
       m("Конц. после", fmt(finalConc, 1), "кг/м³"),
       m(
-        "Запас подъема",
+        "Запас подъёма",
         availableDelta === null ? "без лимита" : `+${fmt(availableDelta, 2)}`,
         availableDelta === null ? undefined : "г/см³",
       ),
     ],
     warnings,
-    report: `ПОДРОБНЫЙ РАСЧЕТ: УТЯЖЕЛЕНИЕ
+    report: `ПОДРОБНЫЙ РАСЧЁТ: УТЯЖЕЛЕНИЕ
 
 Входные данные:
 - Объём V = ${fmt(V, 3)} м³
@@ -145,7 +149,7 @@ Vитог = ${fmt(V, 3)} + ${fmt(addVol, 6)} = ${fmt(finalVol, 6)} м³
 ШАГ 8. Ограничения по реагенту
 ${
   availableDelta === null
-    ? "Для этого реагента жесткий лимит не задан. Контролируй реологию, HGS и ЭЦП."
+    ? "Для этого реагента жёсткий лимит не задан. Контролируйте реологию, HGS и ЭЦП."
     : `Максимальная условная концентрация = ${fmt(maxConc ?? 0, 3)} кг/м³
 Оставшийся запас концентрации = ${fmt(availableConc ?? 0, 6)} кг/м³
 Доступный подъем плотности = +${fmt(availableDelta, 6)} г/см³
@@ -328,7 +332,7 @@ export function calcCuttings(i: {
       m("Известные solids", fmt(known * 100, 2), "%"),
     ],
     warnings,
-    report: `ПОДРОБНЫЙ РАСЧЕТ: ВЫБУРЕННАЯ ПОРОДА
+    report: `ПОДРОБНЫЙ РАСЧЁТ: ВЫБУРЕННАЯ ПОРОДА
 
 Входные данные:
 - ρ раствора = ${fmt(rho, 3)} г/см³
@@ -511,6 +515,18 @@ export function calcPrep(rows: PrepRow[]): CalcResult {
   if (retortSolids > 20) warnings.push("Твёрдая фаза выше 20 %.");
   if (cacl2Mass / Math.max(waterVol, 1e-9) > 300)
     warnings.push("CaCl₂ выше 300 кг/м³ водной фазы.");
+  if (waterMass > 0 && naclMass / waterMass > 0.36)
+    warnings.push(
+      "NaCl выше растворимости (≈36 г на 100 г воды при 20 °C): часть соли останется твёрдой.",
+    );
+  if (waterMass > 0 && kclMass / waterMass > 0.34)
+    warnings.push(
+      "KCl выше растворимости (≈34 г на 100 г воды при 20 °C): часть соли останется твёрдой.",
+    );
+  if (kclMass > 0)
+    warnings.push(
+      "Плотность рассола с KCl считается как для NaCl-эквивалента — оценка приближённая.",
+    );
 
   return {
     metrics: [
